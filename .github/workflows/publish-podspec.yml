@@ -1,0 +1,93 @@
+# Publishes one version of a Tap pod to this spec repo (see README "Publishing a version").
+#
+# CocoaPods trunk is read-only since 2 December 2026, so this replaces `pod trunk push`.
+# Runs on Xcode 16.4 because newer Xcode versions only build for iOS 15+ and fail validation on
+# dependencies that still declare lower deployment targets.
+
+name: Publish a podspec
+
+on:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: 'Tap-Payments repository, ex Card-iOS'
+        required: true
+      tag:
+        description: 'Tag to publish, ex 1.0.11 (must equal the podspec version)'
+        required: true
+      podspec:
+        description: 'Podspec path in that repository, if not <repository>.podspec'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-podspec
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: macos-15
+    env:
+      REPOSITORY: ${{ inputs.repository }}
+      TAG: ${{ inputs.tag }}
+      PODSPEC: ${{ inputs.podspec }}
+      LANG: en_US.UTF-8
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode 16.4
+        run: sudo xcode-select -s /Applications/Xcode_16.4.app
+
+      - name: Check the inputs
+        run: |
+          [[ "$REPOSITORY" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "Invalid repository: $REPOSITORY"; exit 1; }
+          [[ "$TAG" =~ ^[0-9A-Za-z._-]+$ ]] || { echo "Invalid tag: $TAG"; exit 1; }
+          [[ -z "$PODSPEC" || "$PODSPEC" =~ ^[A-Za-z0-9._/-]+\.podspec$ ]] || { echo "Invalid podspec path: $PODSPEC"; exit 1; }
+
+      - name: Check out the pod at the tag
+        run: git clone --quiet --depth 1 --branch "$TAG" "https://github.com/Tap-Payments/$REPOSITORY.git" "$RUNNER_TEMP/pod"
+
+      - name: Read the podspec
+        id: spec
+        working-directory: ${{ runner.temp }}/pod
+        run: |
+          FILE="${PODSPEC:-$REPOSITORY.podspec}"
+          [ -f "$FILE" ] || { echo "No $FILE in $REPOSITORY at $TAG"; exit 1; }
+          pod ipc spec "$FILE" > "$RUNNER_TEMP/spec.json"
+          NAME=$(ruby -rjson -e 'puts JSON.parse(File.read(ARGV[0]))["name"]' "$RUNNER_TEMP/spec.json")
+          VERSION=$(ruby -rjson -e 'puts JSON.parse(File.read(ARGV[0]))["version"]' "$RUNNER_TEMP/spec.json")
+          if [ "$VERSION" != "$TAG" ]; then
+            echo "The podspec says version $VERSION, but the tag is $TAG"
+            exit 1
+          fi
+          if [ -e "$GITHUB_WORKSPACE/$NAME/$VERSION" ]; then
+            echo "$NAME $VERSION is already published here"
+            exit 1
+          fi
+          echo "file=$FILE" >> "$GITHUB_OUTPUT"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      # Same validation as `pod trunk push`, resolving dependencies from this repo and trunk.
+      - name: Validate
+        working-directory: ${{ runner.temp }}/pod
+        run: |
+          pod spec lint "${{ steps.spec.outputs.file }}" --allow-warnings \
+            --sources="https://github.com/${{ github.repository }}.git,https://cdn.cocoapods.org/"
+
+      - name: Commit the podspec
+        env:
+          NAME: ${{ steps.spec.outputs.name }}
+          VERSION: ${{ steps.spec.outputs.version }}
+        run: |
+          mkdir -p "$NAME/$VERSION"
+          cp "$RUNNER_TEMP/spec.json" "$NAME/$VERSION/$NAME.podspec.json"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$NAME/$VERSION/$NAME.podspec.json"
+          git commit --quiet -m "Publish $NAME $VERSION"
+          git push --quiet origin HEAD
+          echo "Published $NAME $VERSION" >> "$GITHUB_STEP_SUMMARY"
