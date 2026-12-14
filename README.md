@@ -38,6 +38,7 @@ Without these lines CocoaPods installs only the versions on trunk:
 | Pod | Version | Why it is here |
 |---|---|---|
 | TapFontKit-iOS | 0.0.13 | Ships the Lato and Tajawal font licences |
+| CardlensKit | 0.4.0 | Card-iOS's on-device card scanner, from [aselsherif/react-native-cardlens](https://github.com/aselsherif/react-native-cardlens) at tag `v0.4.0`. Added by hand: the workflow only takes Tap-Payments repositories whose tag equals the version. |
 
 Planned, in release order (each needs the pods above it):
 
